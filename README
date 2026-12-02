@@ -1,0 +1,870 @@
+###Step 1: Set up your tools
+'''
+Install:
+- Python 3.12 or later
+- Git
+- Docker Desktop
+- A code editor, such as VS Code
+Create a project folder and a virtual environment:
+mkdir support-tickets-api
+cd support-tickets-api
+git init
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+On macOS or Linux, activate the environment with:
+source .venv/bin/activate
+Create a .gitignore file:
+.venv/
+__pycache__/
+.env
+.pytest_cache/
+Make your first commit:
+git add .
+git commit -m "Initialize project"
+
+
+Great—since Step 1 is done, continue in the same project folder. We’ll build a working API in stages: first Python logic, then FastAPI, then PostgreSQL, then Docker. Keep the app runnable at each stage.
+
+The code below assumes your project folder is `support-tickets-api`, your virtual environment is active, and you are using PowerShell. Commands for macOS/Linux are included where they differ.
+
+## Step 2: Practice Python with ticket data
+
+Create this structure:
+
+```text
+support-tickets-api/
+├── app/
+│   └── ticket_logic.py
+├── .gitignore
+└── README.md
+```
+
+Create `app/ticket_logic.py`:
+
+```python
+from datetime import datetime, timezone
+
+tickets = []
+next_ticket_id = 1
+
+VALID_STATUSES = {"open", "in_progress", "resolved", "closed"}
+VALID_PRIORITIES = {"low", "normal", "high"}
+
+
+def create_ticket(subject: str, description: str, priority: str = "normal") -> dict:
+    global next_ticket_id
+
+    if not subject.strip():
+        raise ValueError("Subject is required")
+
+    if not description.strip():
+        raise ValueError("Description is required")
+
+    if priority not in VALID_PRIORITIES:
+        raise ValueError(f"Priority must be one of: {', '.join(sorted(VALID_PRIORITIES))}")
+
+    ticket = {
+        "id": next_ticket_id,
+        "subject": subject.strip(),
+        "description": description.strip(),
+        "status": "open",
+        "priority": priority,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    tickets.append(ticket)
+    next_ticket_id += 1
+    return ticket
+
+
+def list_tickets(status: str | None = None) -> list[dict]:
+    if status is not None and status not in VALID_STATUSES:
+        raise ValueError(f"Status must be one of: {', '.join(sorted(VALID_STATUSES))}")
+
+    if status is None:
+        return tickets.copy()
+
+    return [ticket for ticket in tickets if ticket["status"] == status]
+
+
+def get_ticket(ticket_id: int) -> dict | None:
+    for ticket in tickets:
+        if ticket["id"] == ticket_id:
+            return ticket
+    return None
+
+
+def update_ticket_status(ticket_id: int, status: str) -> dict | None:
+    if status not in VALID_STATUSES:
+        raise ValueError(f"Status must be one of: {', '.join(sorted(VALID_STATUSES))}")
+
+    ticket = get_ticket(ticket_id)
+    if ticket is None:
+        return None
+
+    ticket["status"] = status
+    return ticket
+```
+
+Create `app/__init__.py` as an empty file. Then open a Python shell:
+
+```powershell
+python
+```
+
+Try the functions:
+
+```python
+from app.ticket_logic import create_ticket, list_tickets, update_ticket_status
+
+ticket = create_ticket("Cannot reset password", "Reset link returns an error", "high")
+print(ticket)
+print(list_tickets("open"))
+print(update_ticket_status(ticket["id"], "in_progress"))
+```
+
+Exit the shell with `exit()`. The data disappears when the process stops; that’s expected for this exercise.
+
+Commit this milestone:
+
+```powershell
+git add .
+git commit -m "Add in-memory ticket logic"
+```
+
+## Step 3: Create the FastAPI app
+
+Install FastAPI and its development server:
+
+```powershell
+pip install "fastapi[standard]"
+```
+
+Create `app/main.py`:
+
+```python
+from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app import ticket_logic
+
+app = FastAPI(
+    title="Customer Support Ticket API",
+    description="A learning project for managing customer support tickets.",
+    version="0.1.0",
+)
+
+
+class TicketCreate(BaseModel):
+    subject: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1)
+    priority: str = Field(default="normal", pattern="^(low|normal|high)$")
+
+
+class TicketStatusUpdate(BaseModel):
+    status: str = Field(pattern="^(open|in_progress|resolved|closed)$")
+
+
+@app.get("/health")
+def health_check():
+    return {"status": "ok"}
+
+
+@app.post("/tickets", status_code=201)
+def create_ticket(payload: TicketCreate):
+    try:
+        return ticket_logic.create_ticket(
+            subject=payload.subject,
+            description=payload.description,
+            priority=payload.priority,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.get("/tickets")
+def list_tickets(
+    status: str | None = Query(default=None, pattern="^(open|in_progress|resolved|closed)$")
+):
+    return ticket_logic.list_tickets(status=status)
+
+
+@app.get("/tickets/{ticket_id}")
+def get_ticket(ticket_id: int):
+    ticket = ticket_logic.get_ticket(ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    return ticket
+
+
+@app.patch("/tickets/{ticket_id}")
+def update_ticket(ticket_id: int, payload: TicketStatusUpdate):
+    try:
+        ticket = ticket_logic.update_ticket_status(ticket_id, payload.status)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    return ticket
+```
+
+Run the server from your project root:
+
+```powershell
+fastapi dev app/main.py
+```
+
+Open `http://127.0.0.1:8000/docs`. Use the interactive page to:
+
+1. Call `GET /health`.
+2. Create a ticket with `POST /tickets`.
+3. List tickets with `GET /tickets`.
+4. Fetch a ticket by ID.
+5. Change its status with `PATCH /tickets/{ticket_id}`.
+
+Stop the server with `Ctrl+C`. Commit:
+
+```powershell
+git add .
+git commit -m "Add FastAPI ticket endpoints"
+```
+
+## Step 4: Improve the API schemas
+
+Right now, request models validate input, but responses are untyped dictionaries. Add an output schema to `app/main.py`.
+
+Add this import:
+
+```python
+from datetime import datetime
+```
+
+Add this model after `TicketStatusUpdate`:
+
+```python
+class TicketRead(BaseModel):
+    id: int
+    subject: str
+    description: str
+    status: str
+    priority: str
+    created_at: datetime
+```
+
+Add `response_model` to the routes:
+
+```python
+@app.post("/tickets", response_model=TicketRead, status_code=201)
+```
+
+```python
+@app.get("/tickets", response_model=list[TicketRead])
+```
+
+```python
+@app.get("/tickets/{ticket_id}", response_model=TicketRead)
+```
+
+```python
+@app.patch("/tickets/{ticket_id}", response_model=TicketRead)
+```
+
+Now FastAPI validates and documents the response shape too.
+
+## Step 5: Learn SQL and set up PostgreSQL
+
+You’ll use PostgreSQL in Docker later, but first learn the database design and SQL concepts.
+
+Create `database/schema.sql`:
+
+```sql
+CREATE TABLE customers (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE agents (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE tickets (
+    id SERIAL PRIMARY KEY,
+    customer_id INTEGER NOT NULL REFERENCES customers(id),
+    assigned_agent_id INTEGER REFERENCES agents(id),
+    subject TEXT NOT NULL,
+    description TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'in_progress', 'resolved', 'closed')),
+    priority TEXT NOT NULL DEFAULT 'normal'
+        CHECK (priority IN ('low', 'normal', 'high')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE comments (
+    id SERIAL PRIMARY KEY,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    author_name TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_tickets_status ON tickets(status);
+CREATE INDEX idx_tickets_customer_id ON tickets(customer_id);
+CREATE INDEX idx_comments_ticket_id ON comments(ticket_id);
+```
+
+The key SQL ideas here are:
+
+- A primary key uniquely identifies a row.
+- A foreign key connects one table to another.
+- `NOT NULL` requires a value.
+- `UNIQUE` prevents duplicate emails.
+- `CHECK` limits a field to allowed values.
+- An index can make common lookups faster.
+
+Try these SQL statements in a PostgreSQL client when you have a database running:
+
+```sql
+INSERT INTO customers (name, email)
+VALUES ('Asha Customer', 'asha@example.com');
+
+INSERT INTO agents (name, email)
+VALUES ('Sam Agent', 'sam@example.com');
+
+INSERT INTO tickets (customer_id, assigned_agent_id, subject, description, priority)
+VALUES (1, 1, 'Cannot log in', 'The sign-in page shows an error.', 'high');
+
+SELECT id, subject, status, priority
+FROM tickets
+WHERE status = 'open';
+
+SELECT tickets.subject, customers.name AS customer, agents.name AS agent
+FROM tickets
+JOIN customers ON customers.id = tickets.customer_id
+LEFT JOIN agents ON agents.id = tickets.assigned_agent_id;
+
+UPDATE tickets
+SET status = 'in_progress', updated_at = NOW()
+WHERE id = 1;
+```
+
+## Step 6: Add the database with Docker Compose
+
+Create a `compose.yaml` file in the project root:
+
+```yaml
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: support_tickets
+      POSTGRES_USER: support_user
+      POSTGRES_PASSWORD: support_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U support_user -d support_tickets"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres_data:
+```
+
+Start PostgreSQL:
+
+```powershell
+docker compose up -d db
+docker compose ps
+```
+
+View logs:
+
+```powershell
+docker compose logs db
+```
+
+Connect with `psql` inside the container:
+
+```powershell
+docker compose exec db psql -U support_user -d support_tickets
+```
+
+At the `psql` prompt, try:
+
+```sql
+\dt
+SELECT * FROM customers;
+\q
+```
+
+The schema SQL runs when PostgreSQL first creates its data directory. If you change `schema.sql` after the volume has been initialized, the script will not run again. For schema changes later, use migrations.
+
+## Step 7: Connect FastAPI to PostgreSQL
+
+Install the database packages:
+
+```powershell
+pip install sqlalchemy "psycopg[binary]" alembic
+pip freeze > requirements.txt
+```
+
+Create `app/database.py`:
+
+```python
+import os
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql+psycopg://support_user:support_password@localhost:5432/support_tickets",
+)
+
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+```
+
+Create `app/models.py`:
+
+```python
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database import Base
+
+
+class Customer(Base):
+    __tablename__ = "customers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    tickets: Mapped[list["Ticket"]] = relationship(back_populates="customer")
+
+
+class Agent(Base):
+    __tablename__ = "agents"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+
+
+class Ticket(Base):
+    __tablename__ = "tickets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"))
+    assigned_agent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("agents.id"), nullable=True
+    )
+    subject: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(30), default="open")
+    priority: Mapped[str] = mapped_column(String(20), default="normal")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    customer: Mapped["Customer"] = relationship(back_populates="tickets")
+    comments: Mapped[list["Comment"]] = relationship(
+        back_populates="ticket", cascade="all, delete-orphan"
+    )
+
+
+class Comment(Base):
+    __tablename__ = "comments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(
+        ForeignKey("tickets.id", ondelete="CASCADE")
+    )
+    author_name: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    ticket: Mapped["Ticket"] = relationship(back_populates="comments")
+```
+
+For the first database-backed version, use SQLAlchemy’s table creation to get moving. Add this to `app/main.py` after the `app` is created:
+
+```python
+from app.database import Base, engine
+from app import models
+
+Base.metadata.create_all(bind=engine)
+```
+
+This is convenient while learning, but use Alembic migrations in the next step instead of relying on `create_all` for ongoing schema changes.
+
+## Step 8: Replace in-memory ticket routes with database routes
+
+Update `app/main.py` so ticket endpoints use a database session. Keep your health endpoint and schemas, and replace the in-memory route functions with these:
+
+```python
+from fastapi import Depends
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import Ticket
+
+
+@app.post("/tickets", response_model=TicketRead, status_code=201)
+def create_ticket(payload: TicketCreate, db: Session = Depends(get_db)):
+    ticket = Ticket(
+        subject=payload.subject,
+        description=payload.description,
+        priority=payload.priority,
+        customer_id=1,  # Temporary until the customer endpoints are added.
+    )
+    db.add(ticket)
+    db.commit()
+    db.refresh(ticket)
+    return ticket
+
+
+@app.get("/tickets", response_model=list[TicketRead])
+def list_tickets(
+    status: str | None = None,
+    db: Session = Depends(get_db),
+):
+    query = select(Ticket)
+    if status:
+        query = query.where(Ticket.status == status)
+    return db.scalars(query).all()
+
+
+@app.get("/tickets/{ticket_id}", response_model=TicketRead)
+def get_ticket(ticket_id: int, db: Session = Depends(get_db)):
+    ticket = db.get(Ticket, ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    return ticket
+
+
+@app.patch("/tickets/{ticket_id}", response_model=TicketRead)
+def update_ticket(
+    ticket_id: int,
+    payload: TicketStatusUpdate,
+    db: Session = Depends(get_db),
+):
+    ticket = db.get(Ticket, ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    ticket.status = payload.status
+    db.commit()
+    db.refresh(ticket)
+    return ticket
+```
+
+This uses `customer_id=1` as a temporary shortcut, so it only works after you manually insert customer 1. The next step removes that shortcut by adding customer and agent endpoints and requiring a valid `customer_id` in ticket creation.
+
+## Step 9: Add customer, agent, assignment, and comment routes
+
+Add these schemas to `app/main.py`:
+
+```python
+class CustomerCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    email: str = Field(min_length=3, max_length=320)
+
+
+class CustomerRead(BaseModel):
+    id: int
+    name: str
+    email: str
+
+
+class AgentCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    email: str = Field(min_length=3, max_length=320)
+
+
+class AgentRead(BaseModel):
+    id: int
+    name: str
+    email: str
+
+
+class TicketCreate(BaseModel):
+    customer_id: int
+    subject: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1)
+    priority: str = Field(default="normal", pattern="^(low|normal|high)$")
+
+
+class TicketUpdate(BaseModel):
+    status: str | None = Field(default=None, pattern="^(open|in_progress|resolved|closed)$")
+    priority: str | None = Field(default=None, pattern="^(low|normal|high)$")
+    assigned_agent_id: int | None = None
+
+
+class CommentCreate(BaseModel):
+    author_name: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1)
+
+
+class CommentRead(BaseModel):
+    id: int
+    ticket_id: int
+    author_name: str
+    body: str
+    created_at: datetime
+```
+
+Update `TicketCreate` logic to use `payload.customer_id` and check that customer exists. Add routes for customers, agents, and comments. For example, customer creation looks like this:
+
+```python
+from app.models import Customer
+
+
+@app.post("/customers", response_model=CustomerRead, status_code=201)
+def create_customer(payload: CustomerCreate, db: Session = Depends(get_db)):
+    customer = Customer(name=payload.name, email=payload.email)
+    db.add(customer)
+    db.commit()
+    db.refresh(customer)
+    return customer
+```
+
+Implement the matching `POST /agents` route using `Agent`, then add `POST /tickets/{ticket_id}/comments` by creating a `Comment` with the requested `ticket_id`. Check that the ticket exists before inserting the comment.
+
+For `PATCH /tickets/{ticket_id}`, use `TicketUpdate` and update only values that are provided:
+
+```python
+changes = payload.model_dump(exclude_unset=True)
+for field, value in changes.items():
+    setattr(ticket, field, value)
+```
+
+Before assigning `assigned_agent_id`, verify the agent exists. Return `404` if the ticket or agent is missing.
+
+## Step 10: Add Alembic migrations
+
+Initialize Alembic:
+
+```powershell
+alembic init migrations
+```
+
+In `migrations/env.py`, import your Base and models so Alembic can see your tables:
+
+```python
+from app.database import Base
+from app import models
+
+target_metadata = Base.metadata
+```
+
+Configure Alembic to read the database URL from the `DATABASE_URL` environment variable, then generate and apply the first migration:
+
+```powershell
+alembic revision --autogenerate -m "Create support ticket tables"
+alembic upgrade head
+```
+
+Once migrations are working, remove `Base.metadata.create_all(bind=engine)` from `app/main.py`. Apply future schema changes by creating and running migrations.
+
+## Step 11: Containerize the API
+
+Create `requirements.txt` if you haven’t already:
+
+```text
+fastapi[standard]
+sqlalchemy
+psycopg[binary]
+alembic
+```
+
+Create `Dockerfile` in the project root:
+
+```dockerfile
+FROM python:3.12-slim
+
+WORKDIR /code
+
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY app ./app
+COPY migrations ./migrations
+COPY alembic.ini .
+
+CMD ["fastapi", "run", "app/main.py", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+Update `compose.yaml` so it includes both the API and database:
+
+```yaml
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: support_tickets
+      POSTGRES_USER: support_user
+      POSTGRES_PASSWORD: support_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U support_user -d support_tickets"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://support_user:support_password@db:5432/support_tickets
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+```
+
+Create `.dockerignore`:
+
+```dockerignore
+.venv
+__pycache__
+.git
+.env
+```
+
+Build and run:
+
+```powershell
+docker compose up --build
+```
+
+If your database setup uses Alembic, apply migrations inside the API container:
+
+```powershell
+docker compose exec api alembic upgrade head
+```
+
+Open `http://localhost:8000/docs`.
+
+## Step 12: Add environment configuration
+
+Create `.env.example`:
+
+```env
+POSTGRES_DB=support_tickets
+POSTGRES_USER=support_user
+POSTGRES_PASSWORD=change-this-local-password
+DATABASE_URL=postgresql+psycopg://support_user:change-this-local-password@db:5432/support_tickets
+```
+
+Copy it for local use:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Make sure `.env` is listed in `.gitignore`. Use values from `.env` in Compose with `${VARIABLE_NAME}` placeholders.
+
+## Step 13: Use Git for each milestone
+
+Create a branch for a feature:
+
+```powershell
+git switch -c add-ticket-comments
+```
+
+Review changes:
+
+```powershell
+git status
+git diff
+```
+
+Commit the feature:
+
+```powershell
+git add .
+git commit -m "Add ticket comments"
+```
+
+If you want to discard a change, inspect `git diff` first, then restore a specific file with:
+
+```powershell
+git restore app/main.py
+```
+
+Only use `git restore` when you’re sure you don’t need your uncommitted edits.
+
+## Step 14: Final walkthrough
+
+Run the app with Docker Compose, then use `/docs` in this order:
+
+1. Create a customer with `POST /customers`.
+2. Create an agent with `POST /agents`.
+3. Create a ticket with that customer’s ID.
+4. List tickets and filter by status.
+5. Assign the agent and change the ticket status.
+6. Add a comment and retrieve comments for the ticket.
+7. Restart the containers and check that the ticket still exists.
+
+Useful commands:
+
+```powershell
+docker compose ps
+docker compose logs -f api
+docker compose down
+docker compose up --build
+```
+
+`docker compose down` keeps the database volume. To intentionally delete the database and its data, use `docker compose down -v`.
+
+## One important implementation note
+
+The intermediate code in Steps 7–9 is intentionally staged, so it will need small edits as you progress. In particular, Step 9 should replace the temporary `customer_id=1` shortcut, and Alembic migrations should be applied before the API queries the tables. For a smoother learning experience, finish and run each step before moving to the next.
+
+'''

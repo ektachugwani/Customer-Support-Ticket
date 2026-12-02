@@ -10,10 +10,10 @@ app = FastAPI(
     version= "0.1.0")
 
 
-from app.database import Base, engine
-from app import models
+#from database import Base, engine
+#import models
 
-Base.metadata.create_all(bind=engine)
+#Base.metadata.create_all(bind=engine)
 
 
 @app.get("/health")
@@ -25,8 +25,8 @@ from fastapi import Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.database import get_db
-from app.models import Ticket
+from database import get_db
+from models import Ticket
 
 
 @app.post("/tickets", response_model=TicketRead, status_code= 201)
@@ -84,7 +84,7 @@ def update_ticket(ticket_id: int, payload: TicketStatusUpdate,
     return ticket
 
 
-from app.models import Customer, Agent, Comment
+from models import Customer, Agent, Comment
 
 @app.post("/customers", response_model=CustomerRead, status_code=201)
 def create_customer(payload: CustomerCreate, db: Session = Depends(get_db)):

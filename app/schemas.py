@@ -35,6 +35,18 @@ class TicketStatusUpdate(BaseModel):
     priority:str| None = Field(default=None, pattern ="^(low|normal|high)$")
     assigned_agent_id: int|None = None
 
+class TicketRead(BaseModel):
+    id: int
+    subject: str
+    description: str
+    status: str
+    priority: str
+    created_at: datetime
+
+class TicketUpdate(BaseModel):
+    status: str | None = Field(default=None, pattern="^(open|in_progress|resolved|closed)$")
+    priority: str | None = Field(default=None, pattern="^(low|normal|high)$")
+    assigned_agent_id: int | None = None
 
 class CommentCreate(BaseModel):
     author_name: str = Field(min_length=1, max_length=200)
