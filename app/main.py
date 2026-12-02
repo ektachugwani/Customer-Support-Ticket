@@ -1,8 +1,15 @@
 from fastapi import FastAPI, HTTPException, Query
 
 
-import ticket_logic
-from schemas import TicketCreate, TicketRead, TicketStatusUpdate, CustomerRead, CustomerCreate, AgentCreate, AgentRead, CommentCreate,CommentRead, TicketUpdate
+#import ticket_logic
+from app.schemas import TicketCreate, TicketRead, TicketStatusUpdate, CustomerRead, CustomerCreate, AgentCreate, AgentRead, CommentCreate,CommentRead, TicketUpdate
+
+from fastapi import Depends
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import Customer, Agent, Comment, Ticket
 
 app = FastAPI(
     title = "Customer support Ticket API",
@@ -21,23 +28,18 @@ def health_check():
     return {"status" : "ok"}
 
 
-from fastapi import Depends
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from database import get_db
-from models import Ticket
-
-
 @app.post("/tickets", response_model=TicketRead, status_code= 201)
 def create_ticket(payload: TicketCreate, db: Session= Depends(get_db)):
    
     ticket = Ticket(
+        customer_id = payload.customer_id,
         subject=payload.subject,
         description= payload.description,
         priority=payload.priority,
-        customer_id =1
     )
+    customer = db.get(Customer, payload.customer_id)
+    if customer is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
     db.add(ticket)
     db.commit()
     db.refresh(ticket)
@@ -83,8 +85,6 @@ def update_ticket(ticket_id: int, payload: TicketStatusUpdate,
 
     return ticket
 
-
-from models import Customer, Agent, Comment
 
 @app.post("/customers", response_model=CustomerRead, status_code=201)
 def create_customer(payload: CustomerCreate, db: Session = Depends(get_db)):
